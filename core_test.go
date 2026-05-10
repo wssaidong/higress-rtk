@@ -683,3 +683,175 @@ func TestDefaultConfig(t *testing.T) {
 		t.Errorf("default Caveman should be disabled")
 	}
 }
+
+func TestCavemanOpenAISystemArrayContent(t *testing.T) {
+	bodyMap := map[string]interface{}{
+		"messages": []interface{}{
+			map[string]interface{}{
+				"role": "system",
+				"content": []interface{}{
+					map[string]interface{}{
+						"type": "text",
+						"text": "You are helpful.",
+					},
+				},
+			},
+		},
+	}
+	injectCaveman(bodyMap, "lite")
+	msgs := bodyMap["messages"].([]interface{})
+	sysMsg := msgs[0].(map[string]interface{})
+	content := sysMsg["content"].([]interface{})
+	if len(content) != 2 {
+		t.Errorf("should append input_text block to array content, got %d items", len(content))
+	}
+}
+
+func TestCavemanOpenAISystemNilContent(t *testing.T) {
+	bodyMap := map[string]interface{}{
+		"messages": []interface{}{
+			map[string]interface{}{
+				"role":    "system",
+				"content": nil,
+			},
+		},
+	}
+	injectCaveman(bodyMap, "lite")
+	msgs := bodyMap["messages"].([]interface{})
+	sysMsg := msgs[0].(map[string]interface{})
+	content, ok := sysMsg["content"].(string)
+	if !ok || len(content) == 0 {
+		t.Errorf("should set content to prompt string for nil content, got: %v", sysMsg["content"])
+	}
+}
+
+func TestCavemanInputArray(t *testing.T) {
+	bodyMap := map[string]interface{}{
+		"input": []interface{}{
+			map[string]interface{}{
+				"role":    "system",
+				"content": "You are helpful.",
+			},
+		},
+	}
+	injectCaveman(bodyMap, "full")
+	input := bodyMap["input"].([]interface{})
+	sysMsg := input[0].(map[string]interface{})
+	content := sysMsg["content"].(string)
+	if len(content) <= len("You are helpful.") {
+		t.Errorf("should append to system message in input array")
+	}
+}
+
+func TestCavemanInputArrayNoSystem(t *testing.T) {
+	bodyMap := map[string]interface{}{
+		"input": []interface{}{
+			map[string]interface{}{
+				"role":    "user",
+				"content": "Hello",
+			},
+		},
+	}
+	injectCaveman(bodyMap, "lite")
+	input := bodyMap["input"].([]interface{})
+	if len(input) != 2 {
+		t.Errorf("should prepend system message to input array, got %d items", len(input))
+	}
+	sysMsg := input[0].(map[string]interface{})
+	if sysMsg["role"] != "system" {
+		t.Errorf("first item should be system, got role=%v", sysMsg["role"])
+	}
+}
+
+func TestCavemanClaudeEmptySystemString(t *testing.T) {
+	bodyMap := map[string]interface{}{
+		"system": "",
+	}
+	injectCaveman(bodyMap, "lite")
+	sys := bodyMap["system"].(string)
+	if len(sys) == 0 {
+		t.Errorf("should set prompt for empty system string")
+	}
+}
+
+func TestCavemanNoSystemField(t *testing.T) {
+	bodyMap := map[string]interface{}{}
+	injectCaveman(bodyMap, "lite")
+	if bodyMap["system"] == nil {
+		t.Errorf("should set system field when no messages/system exist")
+	}
+	sys := bodyMap["system"].(string)
+	if len(sys) == 0 {
+		t.Errorf("system field should have prompt content")
+	}
+}
+
+func TestCavemanResponsesEmptyInstructions(t *testing.T) {
+	bodyMap := map[string]interface{}{
+		"instructions": "",
+		"input":        []interface{}{},
+	}
+	injectCaveman(bodyMap, "lite")
+	inst := bodyMap["instructions"].(string)
+	if len(inst) == 0 {
+		t.Errorf("should set prompt for empty instructions")
+	}
+}
+
+func TestProcessRequestBodyWithCaveman(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Caveman.Enabled = true
+	cfg.Caveman.Level = "lite"
+	diffContent := "diff --git a/a.go b/a.go\n@@ -1,50 +1,50 @@\n"
+	for i := 0; i < 200; i++ {
+		diffContent += "+code " + strings.Repeat("padding ", 20) + "\n"
+	}
+	bodyMap := map[string]interface{}{
+		"messages": []interface{}{
+			map[string]interface{}{
+				"role":    "system",
+				"content": "You are helpful.",
+			},
+			map[string]interface{}{
+				"role":    "tool",
+				"content": diffContent,
+			},
+		},
+	}
+	body, _ := json.Marshal(bodyMap)
+	newBody, stats := processRequestBody(body, &cfg)
+	if stats == nil || len(stats.Hits) == 0 {
+		t.Errorf("expected compression hits with caveman enabled")
+	}
+	var result map[string]interface{}
+	json.Unmarshal(newBody, &result)
+	msgs := result["messages"].([]interface{})
+	sysMsg := msgs[0].(map[string]interface{})
+	content := sysMsg["content"].(string)
+	if !strings.Contains(content, "terse") {
+		t.Errorf("caveman prompt should be injected into system message")
+	}
+}
+
+func TestProcessRequestBodyCavemanOnly(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Caveman.Enabled = true
+	cfg.Caveman.Level = "full"
+	bodyMap := map[string]interface{}{
+		"messages": []interface{}{
+			map[string]interface{}{
+				"role":    "system",
+				"content": "You are helpful.",
+			},
+		},
+	}
+	body, _ := json.Marshal(bodyMap)
+	newBody, stats := processRequestBody(body, &cfg)
+	if stats != nil && len(stats.Hits) > 0 {
+		t.Errorf("no compression hits should happen, only caveman injection")
+	}
+	if string(newBody) == string(body) {
+		t.Errorf("body should be modified by caveman injection")
+	}
+}
+

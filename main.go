@@ -4,28 +4,25 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/alibaba/higress/plugins/wasm-go/pkg/wrapper"
 	"github.com/higress-group/proxy-wasm-go-sdk/proxywasm"
 	"github.com/higress-group/proxy-wasm-go-sdk/proxywasm/types"
+	"github.com/higress-group/wasm-go/pkg/log"
+	"github.com/higress-group/wasm-go/pkg/wrapper"
 	"github.com/tidwall/gjson"
 )
 
+func main() {}
+
 func init() {
 	wrapper.SetCtx("rtk",
-		wrapper.ParseOverrideConfigBy(parseConfig, parseRuleConfig),
-		wrapper.ProcessRequestHeadersBy(onHttpRequestHeaders),
-		wrapper.ProcessRequestBodyBy(onHttpRequestBody),
+		wrapper.ParseConfig(parseConfig),
+		wrapper.ProcessRequestHeaders(onHttpRequestHeaders),
+		wrapper.ProcessRequestBody(onHttpRequestBody),
 	)
 }
 
-func parseConfig(j gjson.Result, config *RTKConfig, log wrapper.Log) error {
+func parseConfig(j gjson.Result, config *RTKConfig) error {
 	*config = DefaultConfig()
-	applyJSONConfig(j, config)
-	return nil
-}
-
-func parseRuleConfig(j gjson.Result, global RTKConfig, config *RTKConfig, log wrapper.Log) error {
-	*config = global
 	applyJSONConfig(j, config)
 	return nil
 }
@@ -51,7 +48,7 @@ func applyJSONConfig(j gjson.Result, config *RTKConfig) {
 	}
 }
 
-func onHttpRequestHeaders(ctx wrapper.HttpContext, config RTKConfig, log wrapper.Log) types.Action {
+func onHttpRequestHeaders(ctx wrapper.HttpContext, config RTKConfig) types.Action {
 	if !config.Enabled {
 		return types.ActionContinue
 	}
@@ -70,7 +67,7 @@ func onHttpRequestHeaders(ctx wrapper.HttpContext, config RTKConfig, log wrapper
 	return types.ActionContinue
 }
 
-func onHttpRequestBody(ctx wrapper.HttpContext, config RTKConfig, body []byte, log wrapper.Log) types.Action {
+func onHttpRequestBody(ctx wrapper.HttpContext, config RTKConfig, body []byte) types.Action {
 	if !config.Enabled {
 		return types.ActionContinue
 	}
@@ -92,7 +89,7 @@ func onHttpRequestBody(ctx wrapper.HttpContext, config RTKConfig, body []byte, l
 
 	if !bytes.Equal(newBody, body) {
 		if err := proxywasm.ReplaceHttpRequestBody(newBody); err != nil {
-			proxywasm.LogWarn("[RTK] ReplaceHttpRequestBody failed: " + err.Error())
+			log.Warnf("[RTK] ReplaceHttpRequestBody failed: %v", err)
 			return types.ActionContinue
 		}
 	}

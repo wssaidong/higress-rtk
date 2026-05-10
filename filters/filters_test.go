@@ -180,6 +180,115 @@ func TestReadNumbered(t *testing.T) {
 	}
 }
 
+func TestGitDiffMultiFile(t *testing.T) {
+	input := `diff --git a/main.go b/main.go
+index abc..def 100644
+--- a/main.go
++++ b/main.go
+@@ -1,3 +1,4 @@
+ package main
++import "log"
+ func main() {
+}
+diff --git a/config.go b/config.go
+index 111..222 100644
+--- a/config.go
++++ b/config.go
+@@ -1,3 +1,4 @@
+ package main
++import "fmt"
+ type Config struct {
+}
+`
+	result := GitDiff(input)
+	if !strings.Contains(result, "main.go") {
+		t.Errorf("should contain main.go, got: %s", result)
+	}
+	if !strings.Contains(result, "config.go") {
+		t.Errorf("should contain config.go, got: %s", result)
+	}
+	if !strings.Contains(result, "+1 -0") {
+		t.Errorf("should show per-file counts, got: %s", result)
+	}
+}
+
+func TestGitDiffHunkTruncation(t *testing.T) {
+	var buf strings.Builder
+	buf.WriteString("diff --git a/big.go b/big.go\n")
+	buf.WriteString("index abc..def 100644\n")
+	buf.WriteString("--- a/big.go\n")
+	buf.WriteString("+++ b/big.go\n")
+	buf.WriteString("@@ -1,100 +1,100 @@\n")
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&buf, "+added line %d\n", i)
+	}
+	result := GitDiff(buf.String())
+	if !strings.Contains(result, "truncated") {
+		t.Errorf("should show truncation for large hunks, got len=%d", len(result))
+	}
+}
+
+func TestGitDiffMaxLines(t *testing.T) {
+	var buf strings.Builder
+	for f := 0; f < 20; f++ {
+		fmt.Fprintf(&buf, "diff --git a/file%d.go b/file%d.go\n", f, f)
+		fmt.Fprintf(&buf, "--- a/file%d.go\n", f)
+		fmt.Fprintf(&buf, "+++ b/file%d.go\n", f)
+		fmt.Fprintf(&buf, "@@ -1,50 +1,50 @@\n")
+		for i := 0; i < 50; i++ {
+			fmt.Fprintf(&buf, "+line %d content here %s\n", i, strings.Repeat("x", 30))
+		}
+	}
+	result := GitDiff(buf.String())
+	if !strings.Contains(result, "more changes truncated") {
+		t.Errorf("should show overall truncation for maxLines, got len=%d", len(result))
+	}
+}
+
+func TestGitDiffNoDiffPrefix(t *testing.T) {
+	input := "some random text\nwithout diff markers\n"
+	result := GitDiff(input)
+	if result != "" {
+		t.Errorf("non-diff input should produce empty result, got: %s", result)
+	}
+}
+
+func TestGitDiffContextLines(t *testing.T) {
+	input := `diff --git a/main.go b/main.go
+index abc..def 100644
+--- a/main.go
++++ b/main.go
+@@ -1,5 +1,5 @@
+ line1
+-old
++new
+ line3
+ line4
+ line5
+`
+	result := GitDiff(input)
+	if !strings.Contains(result, "line3") {
+		t.Errorf("should include context lines, got: %s", result)
+	}
+}
+
+func TestGitDiffSkipNoNewlineMarker(t *testing.T) {
+	input := `diff --git a/main.go b/main.go
+index abc..def 100644
+--- a/main.go
++++ b/main.go
+@@ -1,3 +1,3 @@
+ line1
+-old
++new
+\ No newline at end of file
+`
+	result := GitDiff(input)
+	if strings.Contains(result, "\\ No newline") {
+		t.Errorf("should skip \\ No newline markers, got: %s", result)
+	}
+}
+
 func TestSearchList(t *testing.T) {
 	input := `Result of search in '/src' (total 3 files):
 - src/main.go
@@ -192,5 +301,164 @@ func TestSearchList(t *testing.T) {
 	}
 	if !strings.Contains(result, "src/") {
 		t.Errorf("SearchList should group by directory, got: %s", result)
+	}
+}
+
+func TestGitStatusPorcelainBranch(t *testing.T) {
+	input := "## main\nM  main.go\nA  config.go\n"
+	result := GitStatus(input)
+	if !strings.Contains(result, "* main") {
+		t.Errorf("should parse ## branch format, got: %s", result)
+	}
+	if !strings.Contains(result, "Staged") {
+		t.Errorf("should show staged files, got: %s", result)
+	}
+}
+
+func TestGitStatusConflicts(t *testing.T) {
+	input := "UU conflict.go\n"
+	result := GitStatus(input)
+	if !strings.Contains(result, "conflicts") {
+		t.Errorf("should detect conflicts, got: %s", result)
+	}
+}
+
+func TestGitStatusPorcelainModifiedUnstaged(t *testing.T) {
+	input := " M main.go\n D deleted.go\n"
+	result := GitStatus(input)
+	if !strings.Contains(result, "Modified") {
+		t.Errorf("should detect unstaged modifications, got: %s", result)
+	}
+}
+
+func TestGitStatusLongFormRenamed(t *testing.T) {
+	input := "On branch develop\nChanges to be committed:\n  renamed:   old.go -> new.go\n"
+	result := GitStatus(input)
+	if !strings.Contains(result, "Staged") {
+		t.Errorf("should show renamed as staged, got: %s", result)
+	}
+}
+
+func TestGitStatusLongFormBothModified(t *testing.T) {
+	input := "Unmerged paths:\n  both modified: merge.go\n"
+	result := GitStatus(input)
+	if !strings.Contains(result, "conflicts") {
+		t.Errorf("should detect both modified as conflict, got: %s", result)
+	}
+}
+
+func TestGitStatusLongFormDeleted(t *testing.T) {
+	input := "Changes not staged for commit:\n  deleted:    old.go\n"
+	result := GitStatus(input)
+	if !strings.Contains(result, "Modified") {
+		t.Errorf("should detect deleted as modified, got: %s", result)
+	}
+}
+
+func TestGitStatusManyFiles(t *testing.T) {
+	var lines []string
+	lines = append(lines, "## main")
+	for i := 0; i < 20; i++ {
+		lines = append(lines, fmt.Sprintf("M  file%d.go", i))
+	}
+	input := strings.Join(lines, "\n")
+	result := GitStatus(input)
+	if !strings.Contains(result, "more") {
+		t.Errorf("should show truncation for many files, got: %s", result)
+	}
+}
+
+func TestGitStatusManyUntracked(t *testing.T) {
+	var lines []string
+	lines = append(lines, "## main")
+	for i := 0; i < 20; i++ {
+		lines = append(lines, fmt.Sprintf("?? untracked%d.go", i))
+	}
+	input := strings.Join(lines, "\n")
+	result := GitStatus(input)
+	if !strings.Contains(result, "Untracked") {
+		t.Errorf("should show untracked, got: %s", result)
+	}
+	if !strings.Contains(result, "more") {
+		t.Errorf("should show truncation for many untracked, got: %s", result)
+	}
+}
+
+func TestGitStatusCleanWithBranch(t *testing.T) {
+	input := "## main\n"
+	result := GitStatus(input)
+	if !strings.Contains(result, "* main") {
+		t.Errorf("should show branch, got: %s", result)
+	}
+	if !strings.Contains(result, "clean") {
+		t.Errorf("should show clean, got: %s", result)
+	}
+}
+
+func TestHumanSize(t *testing.T) {
+	tests := []struct {
+		bytes int64
+		want  string
+	}{
+		{0, "0B"},
+		{100, "100B"},
+		{1024, "1.0K"},
+		{1536, "1.5K"},
+		{1048576, "1.0M"},
+		{1572864, "1.5M"},
+	}
+	for _, tt := range tests {
+		got := humanSize(tt.bytes)
+		if got != tt.want {
+			t.Errorf("humanSize(%d) = %q, want %q", tt.bytes, got, tt.want)
+		}
+	}
+}
+
+func TestLsNoFiles(t *testing.T) {
+	input := "total 0\n"
+	result := Ls(input)
+	if result != input {
+		t.Errorf("empty ls should pass through, got: %s", result)
+	}
+}
+
+func TestLsNoiseDirs(t *testing.T) {
+	input := `total 24
+drwxr-xr-x  5 user  staff  160 May 10 10:00 node_modules
+-rw-r--r--  1 user  staff  1234 May 10 10:00 main.go
+`
+	result := Ls(input)
+	if strings.Contains(result, "node_modules") {
+		t.Errorf("should filter noise dirs, got: %s", result)
+	}
+	if !strings.Contains(result, "main.go") {
+		t.Errorf("should keep regular files, got: %s", result)
+	}
+}
+
+func TestLsManyExtensions(t *testing.T) {
+	var lines []string
+	lines = append(lines, "total 24")
+	exts := []string{".go", ".js", ".ts", ".py", ".rs", ".java", ".c", ".cpp"}
+	for i, ext := range exts {
+		lines = append(lines, fmt.Sprintf("-rw-r--r--  1 user  staff  100 May 10 10:00 file%d%s", i, ext))
+	}
+	input := strings.Join(lines, "\n")
+	result := Ls(input)
+	if !strings.Contains(result, "more") {
+		t.Errorf("should truncate extension summary, got: %s", result)
+	}
+}
+
+func TestSliceMax(t *testing.T) {
+	s := []string{"a", "b", "c"}
+	got := sliceMax(s, 5)
+	if len(got) != 3 {
+		t.Errorf("should return full slice when under limit")
+	}
+	got = sliceMax(s, 2)
+	if len(got) != 2 {
+		t.Errorf("should truncate slice when over limit")
 	}
 }
