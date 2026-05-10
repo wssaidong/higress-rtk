@@ -1,4 +1,8 @@
+.git
 .idea
-*.wasm
+.vscode
+*.md
+LICENSE
 *.test
-README.md
+*.wasm
+*.prof

@@ -1,0 +1,22 @@
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Go
+*.test
+*.out
+*.prof
+vendor/
+
+# Build output
+*.wasm
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+.docker/
